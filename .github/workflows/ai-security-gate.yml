@@ -1,0 +1,43 @@
+name: AI security review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  send-to-reviewer:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request &&
+       contains(github.event.comment.body, '@autogen007 recheck') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send the pull request to the AI security reviewer
+        env:
+          URL: ${{ secrets.STUDIO_WEBHOOK_URL }}
+          SECRET: ${{ secrets.STUDIO_WEBHOOK_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          COMMENT: ${{ github.event.comment.body }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: |
+          if [ "$EVENT" = "issue_comment" ]; then
+            SHA=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+            KIND=recheck; ID="comment-$COMMENT_ID"
+          else
+            KIND=review; ID="$SHA-review"; COMMENT=""
+          fi
+          jq -n --arg id "$ID" --arg owner "${REPO%%/*}" --arg repo "${REPO#*/}" \
+            --argjson pr "$PR" --arg sha "$SHA" --arg event "$KIND" --arg comment "$COMMENT" \
+            '{id:$id, owner:$owner, repo:$repo, pr:$pr, head_sha:$sha, event:$event, comment:$comment}' |
+          curl -fsS -X POST "$URL" -H "Authorization: Bearer $SECRET" \
+            -H 'Content-Type: application/json' --data @-
